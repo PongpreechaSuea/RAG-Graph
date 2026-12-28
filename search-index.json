@@ -1,0 +1,60 @@
+[
+    {
+        "name" : "chunk-full-text-search"
+    },
+    {
+    "mappings": {
+      "dynamic": true,
+      "fields": {
+        "keywords": {
+          "type": "string",
+          "analyzer": "lucene.standard"
+        }
+      }
+    }
+  },
+  {
+    "mappings": {
+      "dynamic": true,
+      "fields": {
+        "keywords": {
+          "type": "string",
+          "analyzer": "lucene.thai",
+          "multi": {
+            "standard": {
+              "type": "string",
+              "analyzer": "lucene.standard"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "mappings": {
+      "dynamic": true,
+      "fields": {
+        "keywords": {
+          "type": "string",
+          "analyzer": "lucene.standard",
+          "multi": {
+            "standard": {
+              "type": "string",
+              "analyzer": "lucene.thai"
+            }
+          }
+        },
+        "content": {
+          "type": "string",
+          "analyzer": "lucene.thai",
+          "multi": {
+            "standard": {
+              "type": "string",
+              "analyzer": "lucene.standard"
+            }
+          }
+        }
+      }
+    }
+  }
+]

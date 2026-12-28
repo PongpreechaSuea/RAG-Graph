@@ -1,0 +1,38 @@
+{
+  "name": "index-gpt-ts",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "ts-node ./src/index.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@azure/openai": "^2.0.0-beta.2",
+    "@langchain/community": "^0.2.33",
+    "@langchain/mongodb": "^0.1.0",
+    "@langchain/openai": "^0.3.0",
+    "@types/mongoose": "^5.11.97",
+    "axios": "^1.8.1",
+    "cheerio": "^1.0.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "langchain": "^0.2.20",
+    "mongodb": "^6.9.0",
+    "mongoose": "^8.6.2",
+    "openai": "^4.61.0",
+    "playwright": "^1.50.1",
+    "thai-wordcut": "^0.7.7",
+    "tiktoken": "^1.0.16",
+    "wordcut": "^0.9.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/mongodb": "^4.0.7",
+    "@types/node": "^22.9.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.6.3"
+  }
+}
