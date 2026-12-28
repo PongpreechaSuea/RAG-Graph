@@ -1,4 +1,30 @@
-# Retrieval-Augmented Generation (RAG)
+# GraphRAG
+
+ต่อยอดจากโปรเจกต์ Retrieval-Augmented Generation (RAG) โดยเพิ่มกราฟความสัมพันธ์ระหว่างข้อมูลใน chunk
+
+## GraphRAG
+
+```
+สร้างกราฟ: chunk → LLM ดึง (ต้นทาง, ความสัมพันธ์, ปลายทาง) → collection <COLLECTION_NAME>_graph
+ค้นหา:    vector search → entity ของ chunk ที่เจอ → chunk อื่นที่มี entity เดียวกัน (1 hop) → LLM
+```
+
+สร้างกราฟก่อนใช้งาน (เรียก LLM หนึ่งครั้งต่อ chunk จึงมีค่าใช้จ่าย):
+
+```bash
+npm run build-graph -- <knowledgeId> [<knowledgeId> ...]
+```
+
+รันซ้ำได้ ควรรันใหม่เมื่อข้อมูลใน chunk เปลี่ยน คำสั่งนี้เขียนเฉพาะ collection ของกราฟ ไม่แก้ chunk เดิม
+
+| Endpoint | หน้าที่ |
+|---|---|
+| `POST /api/graph-search` | คืน chunk (`via` บอกว่าเจอจาก `vector` หรือ `graph`) และ `relations` |
+| `POST /api/graph-search-generate` | ค้นแบบเดียวกันแล้วให้ LLM ตอบ |
+
+พารามิเตอร์เหมือน `/api/search` โดย `topK` คือจำนวนสูงสุดของ chunk จาก vector และจากกราฟอย่างละเท่านี้
+
+ข้อจำกัด: ยังไม่มีการจัดกลุ่ม community และสรุปภาพรวมทั้งคลัง (global search) การจับคู่ entity ใช้ชื่อที่ตรงกันเท่านั้น และถ้า vector search ไม่เจออะไร กราฟก็ไม่ช่วย
 
 API สำหรับถามตอบจากเอกสารภายในองค์กร ระบบค้นข้อความส่วนที่เกี่ยวข้อง (chunk) จาก MongoDB Atlas แล้วส่งให้โมเดลบน Azure OpenAI ตอบ
 

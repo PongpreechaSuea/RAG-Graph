@@ -3,6 +3,7 @@ import { config } from "../../config/environment";
 import { generateCompletion, getTokenCount } from "../../services/gen.azure";
 import { fullTextSearch } from "../../services/search.fulltext";
 import { hybridSearch } from "../../services/search.hybrid";
+import { graphSearch } from "../../services/search.graph";
 import { vectorSearch } from "../../services/search.database";
 import { GenerateResponseOutputDto } from "../../types/type.generate";
 import { TextSearchInputDto } from "../../types/type.text.search";
@@ -136,5 +137,16 @@ post("/hybrid-search", "search", (body) => hybridSearch(hybridInput(body)));
 post("/hybrid-search-generate", "search", async (body) =>
   answerFromChunks(await hybridSearch(hybridInput(body)))
 );
+
+post("/graph-search", "search", (body) => graphSearch(vectorInput(body)));
+
+post("/graph-search-generate", "search", async (body) => {
+  const result = await graphSearch(vectorInput(body));
+  const context = [
+    ...result.relations,
+    ...result.chunks.data.map((chunk) => chunk.content),
+  ].join("\n");
+  return answer(result.query, context);
+});
 
 export default router;

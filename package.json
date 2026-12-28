@@ -1,10 +1,11 @@
 {
-  "name": "index-gpt-ts",
+  "name": "index-gpt-graphrag",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
   "scripts": {
-    "start": "ts-node ./src/index.ts"
+    "start": "ts-node ./src/index.ts",
+    "build-graph": "ts-node ./src/build-graph.ts"
   },
   "keywords": [],
   "author": "",
