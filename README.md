@@ -61,7 +61,7 @@ npm ci
 
 ## การตั้งค่า
 
-สร้างไฟล์ `.env` ที่โฟลเดอร์หลักของโปรเจกต์:
+คัดลอก `.env.example` เป็น `.env` (`cp .env.example .env`) แล้วใส่ค่าจริง:
 
 ```env
 MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>/<database>
