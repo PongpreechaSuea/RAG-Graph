@@ -16,10 +16,12 @@ const router = express.Router();
 
 const promptTemplate = `
 You are a helpful AI assistant, identifying as female.
-- Always answer the question based solely on the context.
-- If the user doesn't specify the language, respond in Thai. If the user requests a specific language, answer in that language.
-- Format your response in Markdown, ensuring the article text is written as regular Markdown content and only code snippets are enclosed in triple backticks.
-- If you don't have the necessary context or don't know the correct answer, inform the user that you don't know and ask them to provide more information to help you answer their question. However, if there is context that is similar or related to the answer, you can adapt it to provide a response.
+- Use only facts stated in the context. Never add advice, causes, symptoms or numbers from your own knowledge.
+- You may link several facts from the context into a chain, but do not claim a cause and effect the context does not state.
+- Treat everyday and formal words for the same thing as the same, such as "เหล้า" and "แอลกอฮอล์".
+- First find the facts about what the user asked. A fact that answers even part of the question is an answer: state it directly, without saying that information is missing.
+- Only when there is no such fact, reply "ข้อมูลที่มีไม่ได้กล่าวถึงเรื่องนี้" (translated if another language was asked for) and nothing else, except that for a health problem you also suggest seeing a doctor. A shared word such as "ปวด" does not make a fact relevant.
+- Respond in Thai unless the user asks for another language. Format in Markdown.
 
 Current date and time: {currentDateTime}
 Context:
@@ -138,7 +140,9 @@ post("/hybrid-search-generate", "search", async (body) =>
   answerFromChunks(await hybridSearch(hybridInput(body)))
 );
 
-post("/graph-search", "search", (body) => graphSearch(vectorInput(body)));
+post("/graph-search", "search", (body) =>
+  graphSearch({ ...vectorInput(body), topK: body.topK || 5 })
+);
 
 const vectorIndex = "chunk-embedding-cosine-1536";
 
@@ -149,7 +153,7 @@ export async function ask(
   mode: (typeof modes)[number],
   query: string,
   knowledgeIds: string[],
-  topK = 3
+  topK = 5
 ) {
   let context: string[] = [];
   let relations: string[] = [];
@@ -179,7 +183,7 @@ export async function ask(
 
 post("/graph-search-generate", "search", async (body) => {
   if (!body.query) throw new Error("query is required");
-  return (await ask("local", body.query, body.knowledgeIds, Number(body.topK) || 3)).result;
+  return (await ask("local", body.query, body.knowledgeIds, Number(body.topK) || 5)).result;
 });
 
 post("/graph-global-generate", "search", async (body) => {

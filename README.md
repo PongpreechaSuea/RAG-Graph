@@ -8,7 +8,8 @@ TypeScript, Express, MongoDB Atlas (รันในเครื่องด้�
 ```
 สร้างกราฟ:     chunk → LLM ดึง entity และความสัมพันธ์ → รวม entity → embedding
                → จัดกลุ่ม (Louvain) → LLM สรุปแต่ละกลุ่ม
-Local search:  คำถาม → entity ที่ใกล้ที่สุด → ความสัมพันธ์รอบ ๆ → chunk ต้นทาง + สรุปกลุ่ม → LLM
+Local search:  คำถาม → chunk และ entity ที่ใกล้ที่สุด → กราฟเติม chunk ที่เชื่อมข้อความเหล่านั้น
+               → ความสัมพันธ์ + สรุปกลุ่ม → LLM
 Global search: คำถาม → ให้ LLM หาประเด็นจากสรุปของทุกกลุ่ม → รวมเป็นคำตอบ
 ```
 
@@ -55,7 +56,7 @@ npm run graph:view && open graph.html
 | `/hybrid-search`, `/hybrid-search-generate` | vector + full-text (ต้องส่ง `weights`, `searchConfig`) |
 | `/generate` | ตอบจาก `context` ที่ส่งมาเอง |
 
-พารามิเตอร์: `query`, `knowledgeIds`, `indexName`, `topK` (ค่าเริ่มต้น 3)
+พารามิเตอร์: `query`, `knowledgeIds`, `indexName`, `topK` (graph search ค่าเริ่มต้น 5, กราฟเติมได้อีกไม่เกิน 3 chunk)
 `indexName` คือ `chunk-embedding-cosine-1536` (full-search ใช้ `chunk-full-text-search`)
 
 ```bash
@@ -97,7 +98,7 @@ src/
 ## ข้อจำกัด
 
 - API ไม่มีการยืนยันตัวตน ห้ามเปิดสู่อินเทอร์เน็ต
-- คำตอบอาจเติมความรู้ที่ไม่มีในข้อมูล
-- local search คำนวณความใกล้ของทุก entity ในแอป เหมาะกับข้อมูลไม่กี่พันจุด
+- prompt สั่งให้ตอบจากข้อมูลเท่านั้น แต่ LLM ยังพลาดได้
+- local search คำนวณความใกล้ของทุก entity และ chunk ในแอป เหมาะกับข้อมูลไม่กี่พันจุด
 - `/search` ไม่กรอง chunk ที่ `deleted: true`
-- ไม่มีชุดทดสอบอัตโนมัติ
+- `npm run eval` ทดสอบการดึงข้อมูลและการตอบเมื่อไม่มีข้อมูล ด้วยคำถาม 13 ข้อบนข้อมูลตัวอย่าง (เรียกโมเดลจริง มีค่าใช้จ่าย)

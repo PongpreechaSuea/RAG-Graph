@@ -16,15 +16,23 @@ Reply with only JSON:
 
 export function parseJson(reply: string): any {
   const start = reply.indexOf("{");
-  const end = reply.lastIndexOf("}");
-  if (start < 0 || end < start) throw new Error("no JSON object in reply");
-  return JSON.parse(reply.slice(start, end + 1));
+  if (start < 0) throw new Error("no JSON object in reply");
+  // The model sometimes adds a stray "}", so try each closing brace from the last one back.
+  let failure: unknown = new Error("no JSON object in reply");
+  for (let end = reply.lastIndexOf("}"); end > start; end = reply.lastIndexOf("}", end - 1)) {
+    try {
+      return JSON.parse(reply.slice(start, end + 1));
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
 }
 
 const clean = (v: unknown) =>
   typeof v === "string" ? v.trim().replace(/\s+/g, " ").toLowerCase() : "";
 
-async function retry<T>(run: () => Promise<T>): Promise<T> {
+export async function retry<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch {

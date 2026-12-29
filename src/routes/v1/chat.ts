@@ -28,7 +28,7 @@ async function standalone(history: any[], question: string) {
     .map((m) => `${m.role}: ${m.text.slice(0, 600)}`)
     .join("\n");
   return generateCompletion(
-    `Rewrite the last question so it can be understood without the conversation. Keep its language. Do not answer it. Reply with the question only.\n\nConversation:\n${talk}\n\nLast question: ${question}`
+    `Rewrite the last question so it can be understood without the conversation. Replace words like "it" or "มัน" with what they refer to, normally the main subject of the previous question, and do not change what is being asked. Keep its language. Do not answer it. Reply with the question only.\n\nConversation:\n${talk}\n\nLast question: ${question}`
   );
 }
 

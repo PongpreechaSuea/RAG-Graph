@@ -2,7 +2,7 @@ import { ObjectId } from "mongodb";
 import { Chunk } from "../models/chunk.model";
 import { Community, Edge, Entity } from "../models/graph.model";
 import { VectorSearchInputDto } from "../types/type.vector.search";
-import { parseJson } from "./graph.build";
+import { parseJson, retry } from "./graph.build";
 import { generateCompletion, generateEmbeddings } from "./gen.openrouter";
 
 function cosine(a: number[], b: number[]) {
@@ -17,37 +17,80 @@ function cosine(a: number[], b: number[]) {
   return dot / Math.sqrt(x * y) || 0;
 }
 
-const best = <T extends { embedding: number[] }>(items: T[], query: number[], n: number) =>
-  items
-    .map((item) => ({ item, score: cosine(query, item.embedding) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, n)
-    .map((s) => s.item);
+// "Nearest" is not the same as relevant: past the first few, drop anything far behind the best match.
+const RELATIVE_CUTOFF = 0.7;
+const ALWAYS_KEEP = 2;
+const EXPANSION = 3; // chunks the graph may add on top of the direct matches
 
-// Local search: the question is matched to entities, and everything else follows from the graph.
+export function nearest<T>(items: T[], score: (item: T) => number, limit: number) {
+  const ranked = items
+    .map((item) => ({ item, score: score(item) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+  return ranked.filter(
+    (r, i) => i < ALWAYS_KEEP || r.score >= ranked[0].score * RELATIVE_CUTOFF
+  );
+}
+
+// Local search: the question is matched to both chunks and entities, then the graph adds what
+// connects to them. Matching chunks directly covers what extraction left out of the graph.
 export async function graphSearch(input: VectorSearchInputDto) {
   const topK = Number(input.topK) || 3;
   const knowledgeIds = input.knowledgeIds.map((id) => new ObjectId(id));
   const query = await generateEmbeddings(input.query);
 
-  // shortcut: similarity is computed here over every entity; use a vector index past a few thousand.
+  // shortcut: similarity is computed here over every entity and chunk; use vector indexes past a few thousand.
   const all: any[] = await Entity.find({ knowledgeId: { $in: knowledgeIds } }).lean();
-  const seeds = best(all, query, Math.max(topK * 2, 5));
-  const names = seeds.map((e) => e.name);
-
-  const edges: any[] = await Edge.find({
-    knowledgeId: { $in: knowledgeIds },
-    $or: [{ source: { $in: names } }, { target: { $in: names } }],
-  }).lean();
-
-  const chunkIds = [...seeds.flatMap((e) => e.chunkIds), ...edges.map((e) => e.chunkId)];
   const live: any[] = await Chunk.find({
-    _id: { $in: chunkIds },
     knowledgeId: { $in: knowledgeIds },
     deleted: { $ne: true },
   }).lean();
-  const chunks = best(live, query, topK);
-  const liveIds = new Set(live.map((c) => String(c._id)));
+  const byId = new Map(live.map((c) => [String(c._id), c]));
+  const similarity = new Map(live.map((c) => [String(c._id), cosine(query, c.embedding)]));
+  const score = (id: unknown) => similarity.get(String(id)) ?? 0;
+
+  const direct = nearest(live, (c) => score(c._id), topK).map((r) => r.item);
+  const seeds = nearest(all, (e) => cosine(query, e.embedding), Math.max(topK * 2, 5)).map((r) => r.item);
+
+  // The graph adds the chunks that tie those matches together. A shared entity counts for less the
+  // more chunks mention it: "diabetes" links to everything, so says little.
+  const picked = new Map<string, { chunk: any; via: string }>(
+    direct.map((c) => [String(c._id), { chunk: c, via: "vector" }])
+  );
+  const mentions = new Map<string, any[]>();
+  for (const e of all) {
+    for (const id of e.chunkIds) mentions.set(String(id), [...(mentions.get(String(id)) ?? []), e]);
+  }
+  const matchedNames = new Set(seeds.map((e) => e.name));
+  const tie = (entities: any[]) => Math.max(0, ...entities.map((e) => 1 / e.chunkIds.length));
+  const weight = (id: string) => {
+    const own = mentions.get(id) ?? [];
+    const names = new Set(own.map((e) => e.name));
+    return direct.reduce(
+      (sum, d) => sum + tie((mentions.get(String(d._id)) ?? []).filter((e) => names.has(e.name))),
+      tie(own.filter((e) => matchedNames.has(e.name)))
+    );
+  };
+  [...byId.keys()]
+    .filter((id) => !picked.has(id))
+    .map((id) => ({ id, weight: weight(id) }))
+    .filter((c) => c.weight > 0)
+    .sort((a, b) => b.weight - a.weight || score(b.id) - score(a.id))
+    .slice(0, EXPANSION)
+    .forEach((c) => picked.set(c.id, { chunk: byId.get(c.id), via: "graph" }));
+  const chunks = [...picked.values()];
+
+  // Relations are shown for the matched entities and for everything the chosen chunks mention.
+  const matched = seeds.map((e) => e.name);
+  const edges: any[] = await Edge.find({
+    knowledgeId: { $in: knowledgeIds },
+    $or: [
+      { chunkId: { $in: chunks.map((p) => p.chunk._id) } },
+      { source: { $in: matched } },
+      { target: { $in: matched } },
+    ],
+  }).lean();
+  const names = matched;
 
   const communities: any[] = await Community.find({
     knowledgeId: { $in: knowledgeIds },
@@ -55,17 +98,20 @@ export async function graphSearch(input: VectorSearchInputDto) {
   }).lean();
   const overlap = (c: any) => c.entities.filter((n: string) => names.includes(n)).length;
 
+  const fromChosen = (e: any) => Number(picked.has(String(e.chunkId)));
+
   return {
     indexName: input.indexName,
     query: input.query,
     count: chunks.length,
     entities: seeds
-      .filter((e) => e.chunkIds.some((id: ObjectId) => liveIds.has(String(id))))
+      .filter((e) => e.chunkIds.some((id: ObjectId) => byId.has(String(id))))
       .map((e) => ({ name: e.name as string, type: e.type as string, description: e.description as string })),
     relations: [
       ...new Set(
         edges
-          .filter((e) => liveIds.has(String(e.chunkId)))
+          .filter((e) => byId.has(String(e.chunkId)))
+          .sort((a, b) => fromChosen(b) - fromChosen(a))
           .map((e) => `${e.source} - ${e.relation} - ${e.target}`)
       ),
     ].slice(0, 50),
@@ -74,13 +120,13 @@ export async function graphSearch(input: VectorSearchInputDto) {
       .slice(0, 2)
       .map((c) => ({ title: c.title as string, summary: c.summary as string })),
     chunks: {
-      data: chunks.map((c: any, i) => ({
+      data: chunks.map(({ chunk: c, via }, i) => ({
         position: i + 1,
         chunkId: String(c._id),
         knowledgeId: String(c.knowledgeId),
         chunkIndex: c.chunkIndex as number,
         content: c.content as string,
-        via: "graph",
+        via,
       })),
     },
   };
@@ -98,10 +144,12 @@ export async function globalPoints(knowledgeIds: string[], query: string) {
   const replies = await Promise.all(
     batches.map(async (batch) => {
       const text = batch.map((r) => `## ${r.title}\n${r.summary}`).join("\n\n");
-      const reply = await generateCompletion(
-        `From these reports, list points that help answer the question. Score each 1 to 100. Use only the reports.\nReply with only JSON: {"points":[{"point":"","score":0}]}\n\nQuestion: ${query}\n\n${text}`
+      return retry(async () => {
+        const reply = await generateCompletion(
+        `From these reports, list points that answer the question. Score each 1 to 100.\nA point must restate something a report says about the subject of the question. Never connect a report about something else to that subject. If no report mentions the subject, reply with an empty list.\nReply with exactly one JSON object for all reports: {"points":[{"point":"","score":0}]}\n\nQuestion: ${query}\n\n${text}`
       );
-      return parseJson(reply).points ?? [];
+        return parseJson(reply).points ?? [];
+      });
     })
   );
   return replies

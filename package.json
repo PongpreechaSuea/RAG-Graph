@@ -8,7 +8,8 @@
     "build-graph": "ts-node ./src/build-graph.ts",
     "db:up": "docker compose up -d --wait",
     "seed": "ts-node ./src/seed.ts",
-    "graph:view": "ts-node ./src/export-graph.ts"
+    "graph:view": "ts-node ./src/export-graph.ts",
+    "eval": "ts-node ./src/eval.ts"
   },
   "keywords": [],
   "author": "",
