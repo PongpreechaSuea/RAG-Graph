@@ -22,6 +22,8 @@ npm run build-graph -- <knowledgeId> [<knowledgeId> ...]
 | `POST /api/graph-search` | คืน chunk (`via` บอกว่าเจอจาก `vector` หรือ `graph`) และ `relations` |
 | `POST /api/graph-search-generate` | ค้นแบบเดียวกันแล้วให้ LLM ตอบ |
 
+ลองได้โดยไม่ต้องมีฐานข้อมูลด้วย `node demo/run.js` (ข้อมูลสมมติในหน่วยความจำ แต่เรียก Azure OpenAI จริง จึงต้องตั้งค่า `.env` ของ Azure)
+
 พารามิเตอร์เหมือน `/api/search` โดย `topK` คือจำนวนสูงสุดของ chunk จาก vector และจากกราฟอย่างละเท่านี้
 
 ข้อจำกัด: ยังไม่มีการจัดกลุ่ม community และสรุปภาพรวมทั้งคลัง (global search) การจับคู่ entity ใช้ชื่อที่ตรงกันเท่านั้น และถ้า vector search ไม่เจออะไร กราฟก็ไม่ช่วย
