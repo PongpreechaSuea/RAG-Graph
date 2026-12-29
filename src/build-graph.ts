@@ -1,5 +1,5 @@
 import { closeConnection, connectToDatabase } from "./services/connect.database";
-import { buildGraph } from "./services/search.graph";
+import { buildGraph } from "./services/graph.build";
 
 async function main() {
   const knowledgeIds = process.argv.slice(2);

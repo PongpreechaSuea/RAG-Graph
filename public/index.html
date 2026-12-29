@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GraphRAG Chat</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; font: 15px/1.6 system-ui, sans-serif; color: #1c2430; background: #f6f7f9; }
+  aside { width: 260px; background: #111827; color: #e5e7eb; display: flex; flex-direction: column; padding: 12px; gap: 8px; }
+  aside button { text-align: left; border: 0; border-radius: 8px; padding: 8px 10px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+  #new { background: #2563eb; text-align: center; }
+  #sessions { overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+  #sessions button { flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sessions button:hover, #sessions button.active { background: #1f2937; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #messages { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { max-width: 760px; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .user { align-self: flex-end; background: #2563eb; color: #fff; }
+  .assistant { align-self: flex-start; background: #fff; border: 1px solid #e5e7eb; }
+  details { margin-top: 8px; font-size: 13px; color: #5b6472; }
+  .empty { margin: auto; color: #6b7280; text-align: center; }
+  form { display: flex; gap: 8px; padding: 14px 24px; border-top: 1px solid #e5e7eb; background: #fff; }
+  select, input, form button { font: inherit; padding: 9px 12px; border: 1px solid #cbd2dc; border-radius: 8px; background: #fff; }
+  input { flex: 1; min-width: 0; }
+  form button { background: #2563eb; border-color: #2563eb; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  @media (max-width: 640px) { aside { width: 150px; } form { flex-wrap: wrap; } }
+</style>
+<body>
+  <aside>
+    <button id="new">+ แชตใหม่</button>
+    <nav id="sessions" aria-label="ประวัติแชต"></nav>
+  </aside>
+  <main>
+    <div id="messages" aria-live="polite"></div>
+    <form id="form">
+      <select id="mode" aria-label="โหมดค้นหา">
+        <option value="local">GraphRAG (เจาะจง)</option>
+        <option value="global">GraphRAG (ภาพรวม)</option>
+        <option value="vector">Vector (ไม่ใช้กราฟ)</option>
+      </select>
+      <input id="query" aria-label="คำถาม" placeholder="ถามเกี่ยวกับการดูแลสุขภาพ..." autocomplete="off">
+      <button id="send">ส่ง</button>
+    </form>
+  </main>
+<script>
+const $ = (id) => document.getElementById(id);
+let current = null;
+let busy = false;
+
+async function api(path, body) {
+  const res = await fetch("/api/sessions" + path, body && {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+// Text is only ever inserted as text nodes, so nothing in an answer or a document runs as HTML.
+function bubble(message) {
+  const el = document.createElement("div");
+  el.className = "msg " + message.role;
+  message.text.split("**").forEach((part, i) => {
+    el.append(i % 2 ? Object.assign(document.createElement("b"), { textContent: part }) : part);
+  });
+  const { relations = [], chunks = [] } = message.sources || {};
+  if (relations.length || chunks.length) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `ข้อมูลที่ใช้ (${chunks.length} ข้อความ, ${relations.length} ความสัมพันธ์)`;
+    details.append(summary, [...chunks, "", ...relations].join("\n"));
+    el.append(details);
+  }
+  return el;
+}
+
+function show(messages) {
+  $("messages").replaceChildren(...messages.map(bubble));
+  if (!messages.length) {
+    $("messages").append(Object.assign(document.createElement("div"), { className: "empty", textContent: "พิมพ์คำถามด้านล่างเพื่อเริ่มคุย" }));
+  }
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+
+async function refresh() {
+  const sessions = await api("");
+  $("sessions").replaceChildren(...sessions.map((s) => {
+    const button = Object.assign(document.createElement("button"), { textContent: s.title, title: s.title });
+    button.className = s._id === current ? "active" : "";
+    button.onclick = () => open(s._id);
+    return button;
+  }));
+  return sessions;
+}
+
+async function open(id) {
+  if (busy) return;
+  current = id;
+  location.hash = id;
+  show((await api("/" + id)).messages);
+  await refresh();
+  $("query").focus();
+}
+
+function setBusy(value) {
+  busy = value;
+  $("send").disabled = $("new").disabled = value;
+}
+
+$("new").onclick = async () => open((await api("", {}))._id);
+
+$("form").onsubmit = async (event) => {
+  event.preventDefault();
+  const query = $("query").value.trim();
+  if (!query || busy) return;
+  setBusy(true);
+  try {
+    if (!current) {
+      current = (await api("", {}))._id;
+      location.hash = current;
+      $("messages").replaceChildren();
+    }
+    $("messages").querySelector(".empty")?.remove();
+    const waiting = bubble({ role: "assistant", text: "กำลังค้นและตอบ..." });
+    $("messages").append(bubble({ role: "user", text: query }), waiting);
+    $("messages").scrollTop = $("messages").scrollHeight;
+    $("query").value = "";
+    try {
+      waiting.replaceWith(bubble(await api(`/${current}/messages`, { query, mode: $("mode").value })));
+    } catch (error) {
+      waiting.textContent = error.message;
+      $("query").value = query;
+    }
+    $("messages").scrollTop = $("messages").scrollHeight;
+    await refresh();
+  } finally {
+    setBusy(false);
+  }
+};
+
+(async () => {
+  const sessions = await refresh();
+  const wanted = location.hash.slice(1);
+  if (sessions.some((s) => s._id === wanted)) await open(wanted);
+  else show([]);
+})();
+</script>
+</body>
+</html>

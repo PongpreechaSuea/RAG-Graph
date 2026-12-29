@@ -1,0 +1,14 @@
+# Local MongoDB with Atlas Search and Vector Search. Port 27018 avoids a locally installed mongod.
+services:
+  mongodb:
+    image: mongodb/mongodb-atlas-local:8.0
+    container_name: raggraph-mongodb
+    hostname: raggraph-mongodb
+    ports:
+      - "127.0.0.1:27018:27017"
+    volumes:
+      - data:/data/db
+      - config:/data/configdb
+volumes:
+  data:
+  config:

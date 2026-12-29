@@ -1,140 +1,113 @@
 import { ObjectId } from "mongodb";
 import { Chunk } from "../models/chunk.model";
-import { Edge } from "../models/edge.model";
+import { Community, Edge, Entity } from "../models/graph.model";
 import { VectorSearchInputDto } from "../types/type.vector.search";
-import { generateCompletion } from "./gen.azure";
-import { vectorSearch } from "./search.database";
+import { parseJson } from "./graph.build";
+import { generateCompletion, generateEmbeddings } from "./gen.openrouter";
 
-const extractPrompt = `Extract the factual relationships from the text below.
-Reply with only a JSON array of objects: {"source": "...", "relation": "...", "target": "..."}
-- source and target are short entity names (people, departments, documents, products, places, processes), written in the text's language.
-- Use the same name every time for the same entity.
-- Reply [] if there is no relationship.
-
-Text:
-`;
-
-export function parseTriples(reply: string) {
-  const start = reply.indexOf("[");
-  const end = reply.lastIndexOf("]");
-  if (start < 0 || end < start) throw new Error("no JSON array in reply");
-  const items: any[] = JSON.parse(reply.slice(start, end + 1));
-  const clean = (v: unknown) =>
-    typeof v === "string" ? v.trim().replace(/\s+/g, " ").toLowerCase() : "";
-  return items
-    .map((t) => ({
-      source: clean(t?.source),
-      relation: clean(t?.relation),
-      target: clean(t?.target),
-    }))
-    .filter((t) => t.source && t.relation && t.target);
-}
-
-// Safe to rerun: each chunk's edges are replaced, and edges of removed chunks are dropped.
-export async function buildGraph(knowledgeIds: string[]) {
-  const ids = knowledgeIds.map((id) => new ObjectId(id));
-  const chunks: any[] = await Chunk.find({
-    knowledgeId: { $in: ids },
-    deleted: { $ne: true },
-  })
-    .select("content knowledgeId")
-    .lean();
-
-  await Edge.deleteMany({
-    knowledgeId: { $in: ids },
-    chunkId: { $nin: chunks.map((c) => c._id) },
-  });
-
-  let failed = 0;
-  // shortcut: one LLM call at a time and every run redoes all chunks; batch or skip unchanged chunks when this gets slow or costly.
-  for (const [i, chunk] of chunks.entries()) {
-    try {
-      const triples = parseTriples(
-        await generateCompletion(extractPrompt + chunk.content)
-      );
-      await Edge.deleteMany({ chunkId: chunk._id });
-      await Edge.insertMany(
-        triples.map((t) => ({
-          ...t,
-          chunkId: chunk._id,
-          knowledgeId: chunk.knowledgeId,
-        }))
-      );
-      console.log(`${i + 1}/${chunks.length} ${chunk._id}: ${triples.length}`);
-    } catch (error) {
-      failed++;
-      console.error(`${i + 1}/${chunks.length} ${chunk._id} failed:`, error);
-    }
+function cosine(a: number[], b: number[]) {
+  let dot = 0,
+    x = 0,
+    y = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    x += a[i] * a[i];
+    y += b[i] * b[i];
   }
-  return { chunks: chunks.length, failed };
+  return dot / Math.sqrt(x * y) || 0;
 }
 
-// Vector search picks the starting chunks, then one hop through shared entities adds related ones.
+const best = <T extends { embedding: number[] }>(items: T[], query: number[], n: number) =>
+  items
+    .map((item) => ({ item, score: cosine(query, item.embedding) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, n)
+    .map((s) => s.item);
+
+// Local search: the question is matched to entities, and everything else follows from the graph.
 export async function graphSearch(input: VectorSearchInputDto) {
   const topK = Number(input.topK) || 3;
   const knowledgeIds = input.knowledgeIds.map((id) => new ObjectId(id));
-  const seeds = await vectorSearch(input);
-  const seedIds = seeds.chunks.data.map((c) => c.chunkId);
+  const query = await generateEmbeddings(input.query);
 
-  const seedEdges: any[] = await Edge.find({
+  // shortcut: similarity is computed here over every entity; use a vector index past a few thousand.
+  const all: any[] = await Entity.find({ knowledgeId: { $in: knowledgeIds } }).lean();
+  const seeds = best(all, query, Math.max(topK * 2, 5));
+  const names = seeds.map((e) => e.name);
+
+  const edges: any[] = await Edge.find({
     knowledgeId: { $in: knowledgeIds },
-    chunkId: { $in: seedIds.map((id) => new ObjectId(id)) },
+    $or: [{ source: { $in: names } }, { target: { $in: names } }],
   }).lean();
-  const entities = [
-    ...new Set(seedEdges.flatMap((e) => [e.source, e.target])),
-  ];
 
-  // shortcut: one hop, capped at 500 edges; a very common entity can crowd out others.
-  const edges: any[] = entities.length
-    ? await Edge.find({
-        knowledgeId: { $in: knowledgeIds },
-        $or: [{ source: { $in: entities } }, { target: { $in: entities } }],
-      })
-        .limit(500)
-        .lean()
-    : [];
-
-  const links = new Map<string, number>();
-  for (const e of edges) {
-    const id = String(e.chunkId);
-    if (!seedIds.includes(id)) links.set(id, (links.get(id) ?? 0) + 1);
-  }
-  const relatedIds = [...links]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, topK)
-    .map(([id]) => id);
-
-  const wanted = [...seedIds, ...relatedIds];
-  const found: any[] = await Chunk.find({
-    _id: { $in: wanted.map((id) => new ObjectId(id)) },
+  const chunkIds = [...seeds.flatMap((e) => e.chunkIds), ...edges.map((e) => e.chunkId)];
+  const live: any[] = await Chunk.find({
+    _id: { $in: chunkIds },
     knowledgeId: { $in: knowledgeIds },
     deleted: { $ne: true },
   }).lean();
-  const byId = new Map(found.map((c) => [String(c._id), c]));
-  const chunks = wanted.filter((id) => byId.has(id)).map((id) => byId.get(id));
+  const chunks = best(live, query, topK);
+  const liveIds = new Set(live.map((c) => String(c._id)));
 
-  const relations = [
-    ...new Set(
-      [...seedEdges, ...edges]
-        .filter((e) => byId.has(String(e.chunkId)))
-        .map((e) => `${e.source} - ${e.relation} - ${e.target}`)
-    ),
-  ].slice(0, 50);
+  const communities: any[] = await Community.find({
+    knowledgeId: { $in: knowledgeIds },
+    entities: { $in: names },
+  }).lean();
+  const overlap = (c: any) => c.entities.filter((n: string) => names.includes(n)).length;
 
   return {
     indexName: input.indexName,
     query: input.query,
     count: chunks.length,
-    relations,
+    entities: seeds
+      .filter((e) => e.chunkIds.some((id: ObjectId) => liveIds.has(String(id))))
+      .map((e) => ({ name: e.name as string, type: e.type as string, description: e.description as string })),
+    relations: [
+      ...new Set(
+        edges
+          .filter((e) => liveIds.has(String(e.chunkId)))
+          .map((e) => `${e.source} - ${e.relation} - ${e.target}`)
+      ),
+    ].slice(0, 50),
+    communities: communities
+      .sort((a, b) => overlap(b) - overlap(a))
+      .slice(0, 2)
+      .map((c) => ({ title: c.title as string, summary: c.summary as string })),
     chunks: {
-      data: chunks.map((c, i) => ({
+      data: chunks.map((c: any, i) => ({
         position: i + 1,
         chunkId: String(c._id),
         knowledgeId: String(c.knowledgeId),
         chunkIndex: c.chunkIndex as number,
         content: c.content as string,
-        via: seedIds.includes(String(c._id)) ? "vector" : "graph",
+        via: "graph",
       })),
     },
   };
+}
+
+// Global search: every community report is checked for points that answer the question.
+export async function globalPoints(knowledgeIds: string[], query: string) {
+  const reports: any[] = await Community.find({
+    knowledgeId: { $in: knowledgeIds.map((id) => new ObjectId(id)) },
+  }).lean();
+  const batches = [];
+  for (let i = 0; i < reports.length; i += 8) batches.push(reports.slice(i, i + 8));
+
+  // shortcut: all batches run at once and each question costs one call per 8 communities.
+  const replies = await Promise.all(
+    batches.map(async (batch) => {
+      const text = batch.map((r) => `## ${r.title}\n${r.summary}`).join("\n\n");
+      const reply = await generateCompletion(
+        `From these reports, list points that help answer the question. Score each 1 to 100. Use only the reports.\nReply with only JSON: {"points":[{"point":"","score":0}]}\n\nQuestion: ${query}\n\n${text}`
+      );
+      return parseJson(reply).points ?? [];
+    })
+  );
+  return replies
+    .flat()
+    .filter((p: any) => p?.point && p.score > 0)
+    .sort((a: any, b: any) => b.score - a.score)
+    .slice(0, 30)
+    .map((p: any) => p.point as string);
 }

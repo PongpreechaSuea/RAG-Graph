@@ -1,6 +1,6 @@
 import { ObjectId } from "mongodb";
 import { VectorSearchInputDto, VectorSearchOutputDto } from "../types/type.vector.search";
-import { generateEmbeddings } from "./gen.azure";
+import { generateEmbeddings } from "./gen.openrouter";
 import { Chunk } from "../models/chunk.model";
 
 export async function vectorSearch(

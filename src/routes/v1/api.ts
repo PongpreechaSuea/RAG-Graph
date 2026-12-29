@@ -1,9 +1,9 @@
 import express, { Request, Response } from "express";
 import { config } from "../../config/environment";
-import { generateCompletion, getTokenCount } from "../../services/gen.azure";
+import { generateCompletion, getTokenCount } from "../../services/gen.openrouter";
 import { fullTextSearch } from "../../services/search.fulltext";
 import { hybridSearch } from "../../services/search.hybrid";
-import { graphSearch } from "../../services/search.graph";
+import { globalPoints, graphSearch } from "../../services/search.graph";
 import { vectorSearch } from "../../services/search.database";
 import { GenerateResponseOutputDto } from "../../types/type.generate";
 import { TextSearchInputDto } from "../../types/type.text.search";
@@ -140,13 +140,51 @@ post("/hybrid-search-generate", "search", async (body) =>
 
 post("/graph-search", "search", (body) => graphSearch(vectorInput(body)));
 
+const vectorIndex = "chunk-embedding-cosine-1536";
+
+export const modes = ["local", "global", "vector"] as const;
+
+// Search in the chosen mode, answer, and report what the answer was built from.
+export async function ask(
+  mode: (typeof modes)[number],
+  query: string,
+  knowledgeIds: string[],
+  topK = 3
+) {
+  let context: string[] = [];
+  let relations: string[] = [];
+  let chunks: string[] = [];
+  const input = { knowledgeIds, query, topK, indexName: vectorIndex };
+
+  if (mode === "global") {
+    context = await globalPoints(knowledgeIds, query);
+  } else if (mode === "local") {
+    const found = await graphSearch(input);
+    relations = found.relations;
+    chunks = found.chunks.data.map((chunk) => chunk.content);
+    context = [
+      ...found.communities.map((c) => `${c.title}: ${c.summary}`),
+      ...found.entities.map((e) => `${e.name}: ${e.description}`),
+      ...relations,
+      ...chunks,
+    ];
+  } else {
+    chunks = (await vectorSearch(input)).chunks.data.map((chunk) => chunk.content);
+    context = chunks;
+  }
+
+  const result = await answer(query, context.join("\n"));
+  return { result, reply: result.resultMessage, relations, chunks };
+}
+
 post("/graph-search-generate", "search", async (body) => {
-  const result = await graphSearch(vectorInput(body));
-  const context = [
-    ...result.relations,
-    ...result.chunks.data.map((chunk) => chunk.content),
-  ].join("\n");
-  return answer(result.query, context);
+  if (!body.query) throw new Error("query is required");
+  return (await ask("local", body.query, body.knowledgeIds, Number(body.topK) || 3)).result;
+});
+
+post("/graph-global-generate", "search", async (body) => {
+  if (!body.query) throw new Error("query is required");
+  return (await ask("global", body.query, body.knowledgeIds)).result;
 });
 
 export default router;

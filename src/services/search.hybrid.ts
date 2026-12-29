@@ -1,5 +1,5 @@
 import { ObjectId } from "mongodb";
-import { generateEmbeddings } from "./gen.azure";
+import { generateEmbeddings } from "./gen.openrouter";
 import { Chunk } from "../models/chunk.model";
 import { collectionName } from "../config/environment";
 
